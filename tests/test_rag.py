@@ -179,6 +179,15 @@ class KeywordTests(Base):
         self.assertTrue(readme and readme[0]["text"] == "")
         self.assertIn("Also relevant", format_hits(hits))
 
+    def test_budget_holds_with_long_paths(self):
+        deep = os.path.join(self.src, "a_rather_long_folder_name", "another_long_folder_name")
+        os.makedirs(deep)
+        for i in range(6):
+            self.write(f"a_rather_long_folder_name/another_long_folder_name/module_number_{i}.lua",
+                       f"local function paintRoller{i}()\n" + "  -- paint roller filler\n" * 60 + "end\n")
+        for budget in (150, 250, 400):
+            self.assertLessEqual(estimate(self.rag.context("paint roller filler", max_tokens=budget)), budget)
+
     def test_cut_excerpt_starts_at_best_match(self):
         hits = self.rag.search("zebra crossing filler line number", k=3, max_tokens=120)
         self.assertIn("zebra", hits[0]["text"])

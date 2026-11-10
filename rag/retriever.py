@@ -346,19 +346,21 @@ class Retriever:
         groups = groups[:k]
         for n, g in enumerate(groups):
             text = "\n".join(g["lines"])
-            cost = estimate(text) + 15
-            pointers = 16 * min(3, len(groups) - n - 1)  # room kept for one-line refs to the rest
-            hit = {"path": g["path"], "start": g["lo"], "end": g["hi"], "symbol": ", ".join(g["names"][:4]),
+            names = ", ".join(g["names"][:4])
+            head = estimate(f"[9] {g['path']}:{g['lo']}-{g['hi']} ({names})") + 3  # the reference line
+            cost = estimate(text) + head
+            pointers = (head + 2) * min(3, len(groups) - n - 1)  # room kept for one-line refs to the rest
+            hit = {"path": g["path"], "start": g["lo"], "end": g["hi"], "symbol": names,
                    "text": text, "truncated": False, "sim": g["sim"]}
             if hits and not g["strong"]:  # weak match: a one-line pointer, not its text
-                if left < 16:
+                if left < head + 2:
                     break
-                hit["text"], left = "", left - 16
+                hit["text"], left = "", left - head - 2
             elif cost <= left:
                 left -= cost
             elif left >= 150 + pointers or not hits:
                 # not everything fits: start at the best-ranked chunk, not at the top of the merged range
-                room, keep, used = max(left - 30 - pointers, 40) * 4, [], 0
+                room, keep, used = max(left - head - 12 - pointers, 40) * 4, [], 0
                 tail = g["lines"][g["anchor"] - g["lo"] :]
                 for line in tail:
                     if used + len(line) + 1 > room:
@@ -369,13 +371,15 @@ class Retriever:
                 hit.update(text="\n".join(keep), start=g["anchor"], end=g["anchor"] + len(keep) - 1,
                            truncated=g["anchor"] + len(keep) - 1 < g["hi"], full_end=g["hi"])
                 left = pointers
-            elif left >= 16:
-                hit["text"], left = "", left - 16
+            elif left >= head + 2:
+                hit["text"], left = "", left - head - 2
             else:
                 break
             hit["tokens"] = estimate(hit["text"])
             hits.append(hit)
 
+        while hits and not hits[-1]["text"] and estimate(format_hits(hits)) > budget:
+            hits.pop()  # long paths can make the pointer list overshoot: trim it to stay under the cap
         self.store.log("search", estimate(format_hits(hits)),
                        self.store.tokens_of({h["path"] for h in hits if h["text"]}))
         return hits
