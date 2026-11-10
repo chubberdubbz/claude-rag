@@ -102,6 +102,18 @@ The index is one of six habits. Each one removes a different kind of waste, so t
 | `refresh_seconds` | 30 | How often a search re-checks the folders. |
 | `default_max_tokens` | 1200 | Budget when a search doesn't give one. |
 
+## Roblox projects
+
+Roblox scripts live inside the place file, not on disk, so there is nothing to index until they are exported:
+
+1. Paste `tools/roblox_dump_all.lua` into the Studio command bar. It copies every script into `ServerStorage.ZZSrcAll` (the game itself is not changed).
+2. Right-click `ZZSrcAll` → **Save to File…** and save it as an `.rbxmx` file.
+3. `python tools/rbx_extract.py <that file> <a folder listed in config.yaml>` writes one `.lua` file per script, with the exact source so line numbers match Studio.
+
+Repeat after a work session to refresh; a `_SNAPSHOT.md` in the output folder records which export the files came from.
+
+Edits to `config.yaml` are picked up on the next search - no restart needed.
+
 ## What stays private
 
 `.gitignore` keeps `config.yaml`, `index/`, `notes/` and all logs out of the repository, so your file contents, folder paths and chat notes never leave your machine. The index is a single file, `index/rag.db`; delete it to start over.
@@ -115,5 +127,6 @@ ingest.py       command line
 register.py     adds the server to the Claude desktop config
 install.py      one-time setup, run by setup.bat
 examples/       minimal bots (Python, Node)
+tools/          Roblox export helpers (dump script, .rbxmx -> .lua extractor)
 tests/          unit tests
 ```

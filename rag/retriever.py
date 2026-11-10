@@ -53,13 +53,23 @@ def format_hits(hits: list) -> str:
 
 class Retriever:
     def __init__(self, config=None, embedder=None, use_fts: bool = True):
+        self._source = config
         self.cfg = cfg = _config.load(config)
+        self._stamp = self._config_stamp()
         Path(cfg["index_dir"]).mkdir(parents=True, exist_ok=True)
         self.store = Store(Path(cfg["index_dir"]) / "rag.db", use_fts=use_fts)
         self.embedder = embedder or Embedder(cfg["embeddings"], cfg["embed_model"], cfg["embed_cache_dir"])
+        self._set_roots()
+        self._lock = threading.RLock()
+        self._checked = 0.0
+        self._mat = (None, None, None)  # (index revision, chunk ids, vector matrix)
+        self._filler = None
+
+    # ----------------------------------------------------------------- config
+    def _set_roots(self):
         self.roots = []  # (alias, real path) - the alias is the short name shown in results
         used, seen = set(), set()
-        for folder in cfg["folders"] + [str(cfg["notes_dir"])]:
+        for folder in self.cfg["folders"] + [str(self.cfg["notes_dir"])]:
             real = os.path.realpath(os.path.expanduser(folder))
             if os.path.normcase(real) in seen:
                 continue
@@ -70,10 +80,29 @@ class Retriever:
                 alias, i = f"{base}~{i}", i + 1
             used.add(alias.lower())
             self.roots.append((alias, real))
-        self._lock = threading.RLock()
-        self._checked = 0.0
-        self._mat = (None, None, None)  # (index revision, chunk ids, vector matrix)
-        self._filler = None
+
+    def _config_stamp(self):
+        if isinstance(self._source, dict):
+            return None
+        path = self._source or os.environ.get("CLAUDE_RAG_CONFIG") or _config.ROOT / "config.yaml"
+        try:
+            return os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+
+    def _reload_config(self) -> bool:
+        """Pick up edits to config.yaml (new folders, file types) without a restart."""
+        stamp = self._config_stamp()
+        if stamp == self._stamp:
+            return False
+        try:
+            cfg = _config.load(self._source)
+        except Exception:
+            return False  # half-saved or invalid file: keep the current settings
+        cfg["index_dir"] = self.cfg["index_dir"]
+        self.cfg, self._stamp = cfg, stamp
+        self._set_roots()
+        return True
 
     # ------------------------------------------------------------------ paths
     def _readable(self, real: str):
@@ -152,6 +181,7 @@ class Retriever:
         wait=True also blocks until embeddings are written (CLI); otherwise they fill in the background."""
         with self._lock:
             now = time.time()
+            force = self._reload_config() or force
             if not (force or full) and now - self._checked < float(self.cfg["refresh_seconds"]):
                 return None
             self._checked = now

@@ -249,6 +249,35 @@ class SemanticTests(Base):
         self.assertEqual(self.rag.store.count_missing(), 0)
 
 
+class ConfigReloadTests(unittest.TestCase):
+    def test_new_folder_in_config_is_picked_up(self):
+        try:
+            import yaml  # noqa: F401
+        except ImportError:
+            self.skipTest("pyyaml not installed")
+        tmp = tempfile.mkdtemp()
+        try:
+            for name, word in (("a", "armadillo"), ("b", "barracuda")):
+                os.makedirs(os.path.join(tmp, name))
+                with open(os.path.join(tmp, name, "x.md"), "w") as f:
+                    f.write(f"# {word}\n")
+            cfg = os.path.join(tmp, "config.yaml")
+            body = "index_dir: index\nnotes_dir: notes\nembeddings: off\nrefresh_seconds: 3600\nfolders:\n  - %s\n"
+            with open(cfg, "w") as f:
+                f.write(body % os.path.join(tmp, "a"))
+            rag = Retriever(cfg)
+            self.assertEqual(rag.search("armadillo")[0]["path"], "a/x.md")
+            self.assertEqual(rag.search("barracuda"), [])
+            time.sleep(0.02)
+            with open(cfg, "w") as f:
+                f.write(body % os.path.join(tmp, "b"))
+            self.assertEqual(rag.search("barracuda")[0]["path"], "b/x.md")
+            self.assertEqual(rag.search("armadillo"), [])
+            rag.store.db.close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class HistoryTests(unittest.TestCase):
     def test_trim_history(self):
         msgs = [{"role": "user" if i % 2 == 0 else "assistant", "content": "word " * 200} for i in range(10)]
