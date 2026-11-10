@@ -172,6 +172,13 @@ class KeywordTests(Base):
         self.assertLess(hits[0]["end"], hits[0]["full_end"])
         self.assertIn("continues to line", format_hits(hits))
 
+    def test_weak_matches_become_pointers(self):
+        hits = self.rag.search("buy polish coins price", max_tokens=2000)
+        self.assertIn("buyPolish", hits[0]["text"])
+        readme = [h for h in hits if h["path"] == "game/README.md"]
+        self.assertTrue(readme and readme[0]["text"] == "")
+        self.assertIn("Also relevant", format_hits(hits))
+
     def test_cut_excerpt_starts_at_best_match(self):
         hits = self.rag.search("zebra crossing filler line number", k=3, max_tokens=120)
         self.assertIn("zebra", hits[0]["text"])

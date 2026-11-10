@@ -235,10 +235,14 @@ class Retriever:
         return self._mat[1], self._mat[2]
 
     def _rank(self, query: str, n: int, like: str):
-        """Keyword rank + semantic rank, fused (reciprocal rank fusion). -> (chunk ids best first, sims)"""
-        scores, sims = {}, {}
-        for rank, (cid, _) in enumerate(self.store.keyword(query_tokens(query), n, like)):
+        """Keyword rank + semantic rank, fused (reciprocal rank fusion).
+        -> (chunk ids best first, similarities, ids that score close to the best on either ranking)"""
+        scores, sims, strong = {}, {}, set()
+        keyword = self.store.keyword(query_tokens(query), n, like)
+        for rank, (cid, score) in enumerate(keyword):
             scores[cid] = scores.get(cid, 0.0) + 1.0 / (60 + rank)
+            if score >= 0.5 * keyword[0][1]:
+                strong.add(cid)
         emb = self.embedder
         if emb.ready:
             try:
@@ -256,19 +260,21 @@ class Retriever:
                             break
                         cid = int(ids[i])
                         sims[cid] = float(s[i])
+                        if s[i] >= best - 0.1:
+                            strong.add(cid)
                         scores[cid] = scores.get(cid, 0.0) + 1.0 / (60 + rank)
             except Exception as e:
                 emb.error = f"{type(e).__name__}: {e}"[:300]
         else:
             emb.warm()
-        return sorted(scores, key=scores.get, reverse=True), sims
+        return sorted(scores, key=scores.get, reverse=True), sims, strong
 
     # ----------------------------------------------------------------- search
     def search(self, query: str, k: int = 5, max_tokens: int = None, path: str = "") -> list:
         """Best matching excerpts, capped at max_tokens in total.
 
-        Returns dicts: path, start, end, symbol, text, tokens, truncated. The top hits carry
-        text; once the budget is spent the rest are pointers (text == "") to fetch with get_lines.
+        Returns dicts: path, start, end, symbol, text, tokens, truncated. Strong matches carry
+        text; weak ones, and anything past the budget, are pointers (text == "") for get_lines.
         `path` narrows the search to files whose path contains it."""
         if not str(query).strip():
             return []
@@ -281,7 +287,7 @@ class Retriever:
                 like = self.resolve(path)[1]
             except ValueError:
                 like = "%" + str(path).replace("\\", "/").strip("/") + "%"
-        ranked, sims = self._rank(query, max(k * 4, 20), like)
+        ranked, sims, strong = self._rank(query, max(k * 4, 20), like)
         ranked = ranked[: max(k * 3, 15)]
         rows = self.store.chunks(ranked)
 
@@ -299,10 +305,12 @@ class Retriever:
                     g["lines"] = before + g["lines"] + after
                     g["lo"], g["hi"] = min(g["lo"], row["lo"]), max(g["hi"], row["hi"])
                     g["names"] += [s for s in names if s not in g["names"]]
+                    g["strong"] = g["strong"] or cid in strong
                     break
             else:
                 groups.append({"path": row["path"], "lo": row["lo"], "hi": row["hi"], "lines": lines,
-                               "names": names, "sim": sims.get(cid), "anchor": row["lo"]})
+                               "names": names, "sim": sims.get(cid), "anchor": row["lo"],
+                               "strong": cid in strong})
 
         hits, left = [], budget
         groups = groups[:k]
@@ -312,7 +320,11 @@ class Retriever:
             pointers = 16 * min(3, len(groups) - n - 1)  # room kept for one-line refs to the rest
             hit = {"path": g["path"], "start": g["lo"], "end": g["hi"], "symbol": ", ".join(g["names"][:4]),
                    "text": text, "truncated": False, "sim": g["sim"]}
-            if cost <= left:
+            if hits and not g["strong"]:  # weak match: a one-line pointer, not its text
+                if left < 16:
+                    break
+                hit["text"], left = "", left - 16
+            elif cost <= left:
                 left -= cost
             elif left >= 150 + pointers or not hits:
                 # not everything fits: start at the best-ranked chunk, not at the top of the merged range

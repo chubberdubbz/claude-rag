@@ -8,7 +8,7 @@ Everything runs on your own machine. Nothing is uploaded, and no API calls are m
 
 - **Hybrid search** – keyword ranking (SQLite FTS5) fused with meaning-based ranking (a small local embedding model). Exact names like `buyPolish` and loose questions like "how does the shop take coins" both work. If the embedding model isn't installed or hasn't loaded yet, search still works on keywords alone.
 - **Chunks follow the code** – files are split at function, class and heading boundaries (Lua/Luau, Python, JavaScript/TypeScript, Markdown), so an excerpt is a whole function, not a random 50-line window. Word documents (`.docx`, including tables) are indexed too.
-- **Hard token cap** – every search takes `max_tokens`. The best excerpts are returned in full, the next one is cut at a line boundary, and the rest become one-line pointers (`path:start-end`) to fetch only if needed.
+- **Hard token cap** – every search takes `max_tokens`. Strong matches are returned in full, the last one that fits is cut at a line boundary, and weak matches or anything past the budget become one-line pointers (`path:start-end`) to fetch only if needed.
 - **Always fresh** – searches re-check the folders for changed files every 30 seconds. No watcher process to keep running.
 - **Short paths** – results use `Folder/sub/file.lua:12-40` instead of long absolute paths, and every tool accepts those short paths back.
 - **Safe by default** – tools can only read files inside the folders you list; `.env`, key files and lock files are skipped; strings that look like API keys are blanked before they are stored or returned.
