@@ -1,0 +1,15 @@
+# personal data - never commit
+config.yaml
+index/
+notes/
+_old/
+
+# logs and scratch
+*.log
+*-log.txt
+test-out.txt
+
+__pycache__/
+*.pyc
+.venv/
+venv/

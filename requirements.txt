@@ -1,0 +1,6 @@
+pyyaml
+mcp>=1.2          # Claude desktop integration (server.py)
+numpy             # semantic search
+fastembed         # semantic search (local embedding model, no API calls)
+pillow            # needed by fastembed on some installs
+python-docx       # index Word documents

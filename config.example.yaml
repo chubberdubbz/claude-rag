@@ -1,0 +1,15 @@
+# Copy to config.yaml and list the folders you want searchable.
+# config.yaml is ignored by git, so your paths stay on your machine.
+folders:
+  - C:\Users\you\Documents\MyProject
+  - C:\Users\you\Documents\Notes
+
+# Optional - the defaults are shown.
+# embeddings: auto          # off = keyword search only (no model download)
+# embed_model: BAAI/bge-small-en-v1.5
+# chunk_lines: 50
+# chunk_chars: 2400
+# refresh_seconds: 30
+# default_max_tokens: 1200
+# max_file_mb: 2
+# ignore_dirs: [node_modules, .git, __pycache__, dist, build, .venv, venv, index]
