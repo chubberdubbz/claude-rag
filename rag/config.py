@@ -28,6 +28,8 @@ DEFAULTS = {
     "embed_cache_dir": None,
     "refresh_seconds": 30,  # how often a search re-checks the folders for changed files
     "default_max_tokens": 1200,
+    # Roblox exports to re-extract automatically when they change: [{file: ..., dest: ...}]
+    "roblox_exports": [],
     "index_dir": "index",
     "notes_dir": "notes",
 }

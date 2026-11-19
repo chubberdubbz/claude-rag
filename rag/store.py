@@ -68,6 +68,29 @@ class Store:
         with self.lock:
             return self.db.execute(sql, (like,) if like else ()).fetchall()
 
+    def file_rows_recent(self, like: str = "") -> list:
+        """Like file_rows, newest-modified first."""
+        sql = "SELECT path, abs, tokens, lines, sig FROM files" + (" WHERE path LIKE ?" if like else "")
+        with self.lock:
+            rows = self.db.execute(sql, (like,) if like else ()).fetchall()
+
+        def mtime(row):
+            try:
+                return int(str(row[4]).split(":")[0])
+            except ValueError:
+                return 0
+
+        rows.sort(key=lambda r: (-mtime(r), r[0]))
+        return [r[:4] for r in rows]
+
+    def paths_of(self, ids) -> dict:
+        ids = list(ids)
+        if not ids:
+            return {}
+        marks = ",".join("?" * len(ids))
+        with self.lock:
+            return dict(self.db.execute(f"SELECT id, path FROM chunks WHERE id IN ({marks})", ids))
+
     def remove_file(self, path, commit=True):
         with self.lock:
             if self.fts:

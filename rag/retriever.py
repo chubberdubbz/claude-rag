@@ -15,6 +15,8 @@ from .embed import Embedder
 from .store import Store
 from .tokens import estimate
 
+ARCHIVE = "archive"  # subfolder of notes/ that handoff_done moves finished handoffs into
+
 _STOP = set(
     "a an and are as at be by do does for from get how i in is it my of on or that the this to "
     "was what when where which who why with you your".split()
@@ -185,10 +187,11 @@ class Retriever:
             if not (force or full) and now - self._checked < float(self.cfg["refresh_seconds"]):
                 return None
             self._checked = now
+            rbx_errors = self._sync_roblox()
             if full:
                 self.store.clear()
             known = self.store.files()
-            seen, indexed, errors = set(), 0, []
+            seen, indexed, errors = set(), 0, rbx_errors
             for display, full_path, sig in self._walk():
                 seen.add(display)
                 if known.get(display) == sig:
@@ -212,6 +215,26 @@ class Retriever:
         files, tokens, chunks, vecs = self.store.totals()
         return {"indexed": indexed, "removed": len(removed), "files": files, "chunks": chunks,
                 "embedded": vecs, "pending_embeddings": pending, "errors": errors}
+
+    def _sync_roblox(self) -> list:
+        """Re-extract configured Roblox exports whose file changed since the last extraction."""
+        errors = []
+        for item in self.cfg.get("roblox_exports") or []:
+            try:
+                src, dest = str(item["file"]), str(item["dest"])
+                if not os.path.isfile(src):
+                    continue
+                stamp = str(os.stat(src).st_mtime_ns)
+                key = "rbx:" + os.path.normcase(os.path.realpath(src))
+                if self.store.get(key) == stamp:
+                    continue
+                from .roblox import extract
+
+                extract(src, dest)
+                self.store.set(key, stamp)
+            except Exception as e:
+                errors.append(f"roblox export {item}: {type(e).__name__}: {e}")
+        return errors
 
     def _embed_pending(self, wait: bool) -> int:
         emb = self.embedder
@@ -297,6 +320,11 @@ class Retriever:
                 emb.error = f"{type(e).__name__}: {e}"[:300]
         else:
             emb.warm()
+        marker = f"/{ARCHIVE}/"
+        for cid, p in self.store.paths_of(scores).items():
+            if marker in p:  # finished handoffs stay searchable but give way to current files
+                scores[cid] *= 0.5
+                strong.discard(cid)
         return sorted(scores, key=scores.get, reverse=True), sims, strong
 
     # ----------------------------------------------------------------- search
@@ -420,7 +448,8 @@ class Retriever:
         return out
 
     def grep(self, pattern: str, path: str = "", max_hits: int = 30) -> str:
-        """Exact/regex match (case-insensitive) across indexed files -> 'path:line: text'."""
+        """Exact/regex match (case-insensitive) across indexed files -> 'path:line: text'.
+        Most recently modified files first, so a capped result shows the newest matches."""
         self.refresh()
         try:
             rx = re.compile(pattern, re.I)
@@ -428,7 +457,7 @@ class Retriever:
             rx = re.compile(re.escape(pattern), re.I)
         like = ("%" + path.replace("\\", "/").strip("/") + "%") if path else ""
         out, baseline = [], 0
-        for display, real, tokens, _ in self.store.file_rows(like):
+        for display, real, tokens, _ in self.store.file_rows_recent(like):
             try:
                 lines = read_lines(real)
             except Exception:
@@ -460,7 +489,91 @@ class Retriever:
             i += 1
         target.write_text(f"# {title.strip()}\n\n{text.strip()}\n", encoding="utf-8")
         self.refresh(force=True)
+        size = estimate(text)
+        if size > 400:
+            return (f"saved {target.name} (~{size} tokens - long; every chat that reads it pays for that. "
+                    "Aim for under ~250 words: what changed, where it is, what to do next.)")
         return f"saved {target.name}"
+
+    # ----------------------------------------------------------------- handoffs
+    @staticmethod
+    def _note_title(path: Path) -> tuple:
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                head = f.read(1200)
+        except OSError:
+            return "", ""
+        lines = [l.strip() for l in head.splitlines()]
+        title = lines[0].lstrip("#").strip() if lines else ""
+        body = " ".join(l for l in lines[1:] if l and not l.startswith("#"))
+        return title, body
+
+    def _handoff_files(self) -> list:
+        """Unread handoffs: notes/*.md whose title or file name says HANDOFF, newest first."""
+        notes = Path(self.cfg["notes_dir"])
+        if not notes.is_dir():
+            return []
+        out = []
+        for f in notes.glob("*.md"):
+            title, body = self._note_title(f)
+            if "handoff" in f.name.lower() or title.lower().startswith("handoff"):
+                out.append((f, title, body))
+        out.sort(key=lambda x: (-x[0].stat().st_mtime, x[0].name))
+        return out
+
+    def handoffs(self, limit: int = 20) -> str:
+        """Unread handoffs, newest first, one line each."""
+        items = self._handoff_files()
+        if not items:
+            return "No unread handoffs."
+        rows = []
+        for i, (f, title, body) in enumerate(items[: max(1, int(limit))], 1):
+            title = re.sub(r"^handoff\s*[:\-]?\s*", "", title, flags=re.I) or f.stem
+            first = re.split(r"(?<=[.!?])\s", body, maxsplit=1)[0][:160]
+            tokens = estimate(f.read_text(encoding="utf-8", errors="ignore"))
+            rows.append(f"{i}. {f.name}  [{f.name[:10]}, ~{tokens} tok] {title[:90]}" + (f" - {first}" if first else ""))
+        more = f"\n...and {len(items) - len(rows)} older (raise limit to see them)" if len(items) > len(rows) else ""
+        out = (f"{len(items)} unread handoff(s), newest first. Read one with get_lines notes/<file>; "
+               "when it is dealt with, call handoff_done with its file name.\n" + "\n".join(rows) + more)
+        self.store.log("handoffs", estimate(out), sum(estimate(f.read_text(encoding="utf-8", errors="ignore"))
+                                                     for f, _, _ in items[: len(rows)]))
+        return out
+
+    def handoff_done(self, names: str) -> str:
+        """Move handoffs into notes/archive/ (still searchable, ranked lower).
+        names: 'all', or file names / unique parts of them, separated by commas or new lines."""
+        items = [f for f, _, _ in self._handoff_files()]
+        wanted = [n.strip() for n in re.split(r"[,\n]", str(names)) if n.strip()]
+        if not wanted:
+            return "Give file names (from the handoffs list) or 'all'."
+        if [w.lower() for w in wanted] == ["all"]:
+            chosen, problems = items, []
+        else:
+            chosen, problems = [], []
+            for w in wanted:
+                key = os.path.basename(w.replace("\\", "/")).lower()
+                hits = [f for f in items if f.name.lower() == key] or [f for f in items if key in f.name.lower()]
+                if len(hits) == 1:
+                    if hits[0] not in chosen:
+                        chosen.append(hits[0])
+                else:
+                    problems.append(f"'{w}' matched {len(hits)} unread handoffs")
+        archive = Path(self.cfg["notes_dir"]) / ARCHIVE
+        archive.mkdir(parents=True, exist_ok=True)
+        moved = 0
+        for f in chosen:
+            target, i = archive / f.name, 2
+            while target.exists():
+                target, i = archive / f"{f.stem}-{i}{f.suffix}", i + 1
+            try:
+                os.replace(f, target)
+                moved += 1
+            except OSError as e:
+                problems.append(f"{f.name}: {e}")
+        if moved:
+            self.refresh(force=True)
+        left = len(self._handoff_files())
+        return f"Archived {moved}; {left} unread left." + (" Not archived: " + "; ".join(problems) if problems else "")
 
     def stats(self) -> str:
         files, tokens, chunks, vecs = self.store.totals()

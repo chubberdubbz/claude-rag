@@ -13,3 +13,8 @@ folders:
 # default_max_tokens: 1200
 # max_file_mb: 2
 # ignore_dirs: [node_modules, .git, __pycache__, dist, build, .venv, venv, index]
+
+# Roblox: re-extract these exports automatically whenever the file changes (see README).
+# roblox_exports:
+#   - file: C:\Users\you\Downloads\ZZSrcAll.rbxmx
+#     dest: C:\Users\you\Documents\Roblox\MyGame\src

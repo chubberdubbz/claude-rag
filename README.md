@@ -22,7 +22,9 @@ Everything runs on your own machine. Nothing is uploaded, and no API calls are m
 | `get_lines(path, start, end)` | Read an exact line range (60 lines by default, 200 max). |
 | `outline(path)` | A file's functions/headings with line numbers, plus its size. |
 | `grep(pattern, path="")` | Exact or regex match, returns `path:line: text`. |
-| `save_note(title, text)` | Save a short summary of a chat so the next one can find it. |
+| `save_note(title, text)` | Save a short summary of a chat so the next one can find it. Title it `HANDOFF: …` for work another chat must pick up. |
+| `handoffs(limit=20)` | Unread handoffs from other chats, newest first, one line each. |
+| `handoff_done(names)` | Archive handoffs that have been dealt with (`'all'` or file names). |
 | `reindex(full=False)` | Force a re-scan now. |
 | `stats()` | Index size and tokens saved so far. |
 
@@ -102,6 +104,14 @@ The index is one of six habits. Each one removes a different kind of waste, so t
 | `refresh_seconds` | 30 | How often a search re-checks the folders. |
 | `default_max_tokens` | 1200 | Budget when a search doesn't give one. |
 
+## Handoffs between chats
+
+Chats can't read each other, so they pass work through the notes folder:
+
+- A chat that finishes something another chat must act on calls `save_note` with a title starting `HANDOFF:` (under ~250 words: what changed, where it is, what to do).
+- The receiving chat calls `handoffs` to see only the unread ones, newest first, reads any it needs with `get_lines`, and calls `handoff_done` when they are dealt with.
+- Done handoffs move to `notes/archive/`. They stay searchable but rank below current files, so stale instructions don't crowd out new ones.
+
 ## Roblox projects
 
 Roblox scripts live inside the place file, not on disk, so there is nothing to index until they are exported:
@@ -112,6 +122,14 @@ Roblox scripts live inside the place file, not on disk, so there is nothing to i
 
 Repeat after a work session to refresh; a `_SNAPSHOT.md` in the output folder records which export the files came from.
 
+To skip step 3, list the export in `config.yaml` and the index re-extracts it whenever the file changes:
+
+```yaml
+roblox_exports:
+  - file: C:\Users\you\Downloads\ZZSrcAll.rbxmx
+    dest: C:\Users\you\Documents\Roblox\MyGame\src     # must be inside a folder listed under `folders`
+```
+
 Edits to `config.yaml` are picked up on the next search - no restart needed.
 
 ## What stays private
@@ -121,7 +139,7 @@ Edits to `config.yaml` are picked up on the next search - no restart needed.
 ## Layout
 
 ```
-rag/            the library: config, chunker, store (SQLite), embed, retriever, tokens
+rag/            the library: config, chunker, store (SQLite), embed, retriever, tokens, roblox
 server.py       MCP server (stdio) and --http mode
 ingest.py       command line
 register.py     adds the server to the Claude desktop config

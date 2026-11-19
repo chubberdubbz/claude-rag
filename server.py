@@ -14,7 +14,8 @@ sys.path.insert(0, HERE)
 INSTRUCTIONS = (
     "Local index of the user's files. Call search before opening any file and read only the line "
     "ranges it returns (get_lines). outline maps a file; grep finds exact names. Paths in results "
-    "are short aliases that every tool here accepts."
+    "are short aliases that every tool here accepts. Handoffs between chats: handoffs lists unread "
+    "ones; handoff_done archives them once dealt with; save_note writes one (keep it short)."
 )
 
 _rag = None
@@ -96,8 +97,22 @@ def build_mcp():
 
     @tool
     def save_note(title: str, text: str) -> str:
-        """Save a short summary of this chat (decisions, state, next steps) so a later chat can find it."""
+        """Save a short note (decisions, state, next steps) so a later chat can find it. For work another
+        chat must pick up, start the title with "HANDOFF:". Keep it under ~250 words: what changed,
+        exact file paths or links, what was approved, what to do next."""
         return _run(lambda: rag().save_note(title, text))
+
+    @tool
+    def handoffs(limit: int = 20) -> str:
+        """Unread handoffs from other chats, newest first, one line each. Read one with get_lines
+        notes/<file>; archive it with handoff_done when it has been dealt with."""
+        return _run(lambda: rag().handoffs(limit))
+
+    @tool
+    def handoff_done(names: str) -> str:
+        """Archive handoffs that have been dealt with (they stay searchable, ranked lower).
+        names: file names from the handoffs list, comma-separated, or 'all'."""
+        return _run(lambda: rag().handoff_done(names))
 
     @tool
     def stats() -> str:
@@ -130,13 +145,15 @@ def serve_http(port):
                     body = {"text": r.outline(q.get("path", ""))}
                 elif url.path == "/grep":
                     body = {"text": r.grep(q.get("pattern", ""), q.get("path", ""), num("max_hits", 30))}
+                elif url.path == "/handoffs":
+                    body = {"text": r.handoffs(num("limit", 20))}
                 elif url.path == "/stats":
                     body = {"text": r.stats()}
                 elif url.path == "/reindex":
                     body = {"text": _reindex(q.get("full") in ("1", "true"))}
                 else:
                     body = {"endpoints": ["/search?q=", "/context?q=", "/lines?path=", "/outline?path=",
-                                          "/grep?pattern=", "/stats", "/reindex"]}
+                                          "/grep?pattern=", "/handoffs", "/stats", "/reindex"]}
                 code = 200
             except Exception as e:
                 code, body = 400, {"error": str(e)}

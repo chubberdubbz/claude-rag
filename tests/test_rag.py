@@ -258,6 +258,71 @@ class SemanticTests(Base):
         self.assertEqual(self.rag.store.count_missing(), 0)
 
 
+class HandoffTests(Base):
+    def test_inbox_newest_first_and_archive(self):
+        notes = os.path.join(self.tmp, "notes")
+        os.makedirs(notes)
+        for i, (name, title) in enumerate([("2026-11-14-handoff-old-city.md", "HANDOFF: old city fix"),
+                                           ("2026-11-18-handoff-new-ui.md", "HANDOFF: new UI theme"),
+                                           ("2026-11-18-nail-game-notes.md", "Nail game notes")]):
+            path = os.path.join(notes, name)
+            with open(path, "w") as f:
+                f.write(f"# {title}\n\nFirst sentence about {name}. More text here.\n")
+            os.utime(path, (1_700_000_000 + i * 100, 1_700_000_000 + i * 100))
+        out = self.rag.handoffs()
+        self.assertIn("2 unread", out)
+        self.assertLess(out.index("new-ui"), out.index("old-city"))   # newest first
+        self.assertNotIn("nail-game-notes", out)                      # not a handoff
+        self.assertIn("First sentence about 2026-11-18-handoff-new-ui.md.", out)
+        # grep shows newest files first too
+        self.assertTrue(self.rag.grep("HANDOFF", path="notes").startswith("notes/2026-11-18-handoff-new-ui.md"))
+        self.assertIn("matched 2", self.rag.handoff_done("handoff"))  # ambiguous part
+        self.assertIn("Archived 1; 1 unread left.", self.rag.handoff_done("old-city"))
+        self.assertTrue(os.path.exists(os.path.join(notes, "archive", "2026-11-14-handoff-old-city.md")))
+        # archived note is still searchable, but a current file outranks it
+        self.assertEqual(self.rag.search("old city fix")[0]["path"], "notes/archive/2026-11-14-handoff-old-city.md")
+        self.write("city.md", "# Old city fix\n\nThe old city fix moved to the new road pack.\n")
+        self.assertEqual(self.rag.search("old city fix")[0]["path"], "game/city.md")
+        self.assertIn("Archived 1; 0 unread left.", self.rag.handoff_done("all"))
+        self.assertEqual(self.rag.handoffs(), "No unread handoffs.")
+
+    def test_long_note_warns(self):
+        self.assertIn("long", self.rag.save_note("HANDOFF: big", "word " * 600))
+        self.assertNotIn("long", self.rag.save_note("HANDOFF: small", "Installed v3 in Studio."))
+
+
+class RobloxSyncTests(Base):
+    XML = """<roblox version="4"><Item class="Folder" referent="R1"><Properties><string name="Name">ZZSrcAll</string></Properties>
+<Item class="ModuleScript" referent="R2"><Properties><string name="Name">ReplicatedStorage.Shop.Prices</string>
+<ProtectedString name="Source"><![CDATA[local P = {}
+P.%s = 5
+return P]]></ProtectedString></Properties></Item></Item></roblox>"""
+
+    def test_export_is_extracted_and_reextracted_on_change(self):
+        export = os.path.join(self.tmp, "ZZSrcAll.rbxmx")
+        dest = os.path.join(self.src, "rbx")
+        with open(export, "w") as f:
+            f.write(self.XML % "flamingoPolish")
+        self.rag.cfg["roblox_exports"] = [{"file": export, "dest": dest}]
+        hits = self.rag.search("flamingo polish")
+        self.assertEqual(hits[0]["path"], "game/rbx/ReplicatedStorage/Shop/Prices.lua")
+        self.assertEqual(self.rag.get_lines(hits[0]["path"], 2, 2).splitlines()[1], "2: P.flamingoPolish = 5")
+        time.sleep(0.02)
+        with open(export, "w") as f:
+            f.write(self.XML % "pelicanPolish")
+        self.assertEqual(self.rag.search("flamingo"), [])
+        self.assertEqual(self.rag.search("pelican polish")[0]["path"], "game/rbx/ReplicatedStorage/Shop/Prices.lua")
+
+    def test_bad_export_reports_error_without_breaking(self):
+        export = os.path.join(self.tmp, "broken.rbxmx")
+        with open(export, "w") as f:
+            f.write("<roblox><Item")
+        self.rag.cfg["roblox_exports"] = [{"file": export, "dest": os.path.join(self.src, "rbx")}]
+        r = self.rag.refresh(force=True)
+        self.assertTrue(any("roblox export" in e for e in r["errors"]))
+        self.assertEqual(self.rag.search("refund")[0]["path"], "game/shop.lua")
+
+
 class ConfigReloadTests(unittest.TestCase):
     def test_new_folder_in_config_is_picked_up(self):
         try:
